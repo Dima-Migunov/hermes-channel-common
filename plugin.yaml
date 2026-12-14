@@ -1,0 +1,11 @@
+name: hermes-channel-common
+label: Hermes Channel Common
+kind: standalone
+version: 0.1.0
+description: >
+  Shared Hermes-facing core for Hermes Agent channel plugins. Installs as a
+  standalone plugin so PM publishes the package into the shared uv workspace;
+  channel plugins require it through requires_plugins.
+author: hermes-channel-common contributors
+tags:
+  - library
