@@ -56,6 +56,7 @@ from .payload import (
     redact_secret_values,
 )
 from .results import error, failure, ok
+from .state import PrivateStateError, ensure_private_path
 from .tool_stream import (
     ToolStream,
     file_selector,
@@ -76,7 +77,7 @@ from .ui_sessions import (
     run_clarify,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "__version__",
@@ -86,6 +87,7 @@ __all__ = [
     "METADATA_SCHEMA",
     "OMITTED_MARKER",
     "OWNED_TOOL_NAMES",
+    "PrivateStateError",
     "RegistrationError",
     "ResponseRouter",
     "SECRET_MARKER",
@@ -114,6 +116,7 @@ __all__ = [
     "clarify_cancelled",
     "clarify_prompt_payload",
     "clip_utf8",
+    "ensure_private_path",
     "error",
     "failure",
     "fallback_command_catalog",

@@ -44,6 +44,7 @@ app/
   __init__.py            # no-op register(ctx)
   src/hermes_channel_common/
     results.py           # compact {"ok": ...} tool results
+    state.py             # owner-only state permission repair
     hashing.py           # streamed SHA-256
     names.py             # platform/tool namespacing helpers
     payload.py           # bounding, clipping, redaction, size
