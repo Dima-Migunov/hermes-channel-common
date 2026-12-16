@@ -438,13 +438,17 @@ def model_picker_row(entry: Any, current_provider: str) -> dict:
     is_current = read_metadata_field(entry, "is_current")
     if not isinstance(is_current, bool):
         is_current = isinstance(slug, str) and slug == current_provider
-    return {
+    row = {
         "slug": slug,
         "name": read_metadata_field(entry, "name"),
         "models": models,
         "total_models": total_models,
         "is_current": is_current,
     }
+    modes = read_metadata_field(entry, "modes")
+    if isinstance(modes, Mapping):
+        row["modes"] = modes
+    return row
 
 
 def build_model_catalog_provider(
@@ -488,7 +492,7 @@ def build_model_catalog_provider(
             return None
         identity = model_identity(settings)
         current_provider = identity.get("provider", "")
-        return {
+        catalog = {
             "providers": [
                 model_picker_row(entry, current_provider)
                 for entry in providers
@@ -496,6 +500,10 @@ def build_model_catalog_provider(
             "current_model": identity.get("model", ""),
             "current_provider": current_provider,
         }
+        current_mode = metadata_string(read_metadata_field(settings, "mode"))
+        if current_mode:
+            catalog["current_mode"] = current_mode
+        return catalog
 
     return read_catalog
 

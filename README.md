@@ -27,7 +27,7 @@ A channel plugin requires it in `plugin.yaml`:
 ```yaml
 requires_plugins:
   - id: hermes-channel-common
-    version_range: ">=0.1,<0.2"
+    version_range: ">=0.3,<0.4"
 ```
 
 `requires_plugins` orders plugin loading so the library package exists before

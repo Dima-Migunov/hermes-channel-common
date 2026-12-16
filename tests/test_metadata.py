@@ -111,6 +111,7 @@ async def test_model_catalog_readable() -> None:
     catalog = await provider("node", "session")
     assert catalog["current_model"] == "gpt-5"
     assert catalog["current_provider"] == "openai"
+    assert "current_mode" not in catalog
     assert catalog["providers"] == [
         {
             "slug": "openai",
@@ -120,6 +121,62 @@ async def test_model_catalog_readable() -> None:
             "is_current": True,
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_carries_mode_data() -> None:
+    adapter = SimpleNamespace(
+        get_session_model_settings=lambda source: {
+            "model": "gpt-5",
+            "provider": "openai",
+            "mode": "thinking",
+        },
+        list_session_model_picker_providers=lambda source, max_models, include_moa: [
+            {
+                "slug": "openai",
+                "name": "OpenAI",
+                "models": ["gpt-5", "gpt-4"],
+                "modes": {"gpt-5": ["instant", "thinking"]},
+            }
+        ],
+    )
+    provider = build_model_catalog_provider(
+        adapter,
+        source_for=lambda client, chat: {"client": client, "chat": chat},
+        make_chat_id=lambda client, session: f"{client}:{session}",
+        max_models=10,
+    )
+    catalog = await provider("node", "session")
+    assert catalog["current_mode"] == "thinking"
+    assert catalog["providers"][0]["modes"] == {"gpt-5": ["instant", "thinking"]}
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_tolerates_bad_mode_data() -> None:
+    adapter = SimpleNamespace(
+        get_session_model_settings=lambda source: {
+            "model": "gpt-5",
+            "provider": "openai",
+            "mode": 7,
+        },
+        list_session_model_picker_providers=lambda source, max_models, include_moa: [
+            {
+                "slug": "openai",
+                "name": "OpenAI",
+                "models": ["gpt-5"],
+                "modes": "nope",
+            }
+        ],
+    )
+    provider = build_model_catalog_provider(
+        adapter,
+        source_for=lambda client, chat: {"client": client, "chat": chat},
+        make_chat_id=lambda client, session: f"{client}:{session}",
+        max_models=10,
+    )
+    catalog = await provider("node", "session")
+    assert "current_mode" not in catalog
+    assert "modes" not in catalog["providers"][0]
 
 
 @pytest.mark.asyncio
