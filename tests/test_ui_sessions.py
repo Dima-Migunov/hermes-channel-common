@@ -13,9 +13,15 @@ from hermes_channel_common.ui_sessions import (
     CLARIFY_CANCEL_VALUE,
     CLARIFY_SKIP_VALUE,
     UISessions,
+    approval_choice,
+    approval_prompt_payload,
     clarify_answer,
     clarify_prompt_payload,
+    observe_exec_approval_settle,
+    resolve_exec_approval,
     run_clarify,
+    run_exec_approval,
+    gateway_approval,
 )
 
 
@@ -214,6 +220,161 @@ def test_clarify_answer_free_text_and_multi_select() -> None:
     assert clarify_answer({"value": {"q0": "a", "q0_other": " custom "}}, False) == "custom"
     assert clarify_answer({"value": {"q0": "a"}}, False) == "a"
     assert clarify_answer({"value": ["a", "b"]}, True) == '["a", "b"]'
+
+
+def test_approval_payload_renders_header_body_and_action_buttons() -> None:
+    payload = approval_prompt_payload(
+        "⚠️ Hermes wants to run a command that needs your OK\n\n"
+        "```\nrm -rf /tmp/demo\n```\n\n"
+        "Why it was flagged: destructive command",
+        [
+            ("Allow Once", "once", "primary"),
+            ("Allow Session", "session", ""),
+            ("Deny", "deny", "danger"),
+        ],
+    )
+
+    assert payload["question"] == "⚠️ Hermes wants to run a command that needs your OK"
+    markdown = next(
+        component
+        for component in payload["components"]
+        if component["_type"] == "Markdown"
+    )
+    assert "rm -rf /tmp/demo" in markdown["value"]
+    assert "Why it was flagged: destructive command" in markdown["value"]
+    buttons = next(
+        component for component in payload["components"] if component["_type"] == "Col"
+    )["children"]
+    assert [
+        (button["label"], button["_action"], button.get("buttonStyle"))
+        for button in buttons
+    ] == [
+        ("Allow Once", {"type": "answer", "value": "once"}, "primary"),
+        ("Allow Session", {"type": "answer", "value": "session"}, "secondary"),
+        ("Deny", {"type": "answer", "value": "deny"}, "danger"),
+    ]
+
+
+def test_approval_choice_only_accepts_an_offered_string() -> None:
+    assert approval_choice({"value": "once"}, {"once", "deny"}) == "once"
+    assert approval_choice({"value": "always"}, {"once", "deny"}) is None
+    assert approval_choice({"value": {"choice": "once"}}, {"once"}) is None
+    assert approval_choice({"ok": False, "error": "timeout"}, {"once"}) is None
+    assert approval_choice(None, {"once"}) is None
+
+
+@pytest.mark.asyncio
+async def test_run_exec_approval_resolves_the_offered_choice(monkeypatch) -> None:
+    ui, session = _ui()
+    resolved: list[tuple] = []
+
+    def fake_resolve(session_key, choice, request_id, *, actor_id=None, gateway=None):
+        resolved.append((session_key, choice, request_id, actor_id, gateway))
+        return 1
+
+    monkeypatch.setattr(ui_sessions, "resolve_exec_approval", fake_resolve)
+    pending = ui.begin_call(session, "hermes", "req1", "prompt_user")
+    assert pending is not None
+    pending.future.set_result({"value": "once"})
+
+    await run_exec_approval(
+        ui, pending, "session-key", "req1", {"once", "deny"}, actor_id="node-a"
+    )
+
+    assert resolved == [("session-key", "once", "req1", "node-a", None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"value": "always"},
+        {"ok": False, "error": "timeout"},
+        {"value": {"choice": "once"}},
+        None,
+    ],
+)
+async def test_run_exec_approval_ignores_unoffered_or_failed_answers(
+    monkeypatch, payload
+) -> None:
+    ui, session = _ui()
+    resolved: list[tuple] = []
+
+    def fake_resolve(session_key, choice, request_id, *, actor_id=None, gateway=None):
+        resolved.append((session_key, choice, request_id))
+        return 1
+
+    monkeypatch.setattr(ui_sessions, "resolve_exec_approval", fake_resolve)
+    pending = ui.begin_call(session, "hermes", "req1", "prompt_user")
+    assert pending is not None
+    pending.future.set_result(payload)
+
+    await run_exec_approval(ui, pending, "session-key", "req1", {"once", "deny"})
+
+    assert resolved == []
+
+
+def test_resolve_exec_approval_uses_the_card_resolver_with_actor() -> None:
+    calls: list[tuple] = []
+
+    class FakeGate:
+        def resolve_gateway_approval_card(
+            self, session_key, choice, request_id, *, actor_id=None
+        ):
+            calls.append((session_key, choice, request_id, actor_id))
+            return 1
+
+    count = resolve_exec_approval(
+        "session-key", "once", "req1", actor_id="node-a", gateway=FakeGate
+    )
+
+    assert count == 1
+    assert calls == [("session-key", "once", "req1", "node-a")]
+
+
+def test_resolve_exec_approval_falls_back_to_the_legacy_resolver() -> None:
+    calls: list[tuple] = []
+
+    class FakeGate:
+        def resolve_gateway_approval(self, session_key, choice, request_id=None):
+            calls.append((session_key, choice, request_id))
+            return 1
+
+    count = resolve_exec_approval(
+        "session-key", "deny", "req1", gateway=FakeGate
+    )
+
+    assert count == 1
+    assert calls == [("session-key", "deny", "req1")]
+
+
+def test_observe_exec_approval_settle_uses_the_observer_when_present() -> None:
+    calls: list[tuple] = []
+
+    def observer(reason):
+        calls.append(reason)
+
+    class FakeGate:
+        def observe_gateway_settle(self, session_key, request_id, callback):
+            calls.append((session_key, request_id, callback))
+            return True
+
+    registered = observe_exec_approval_settle(
+        "session-key", "req1", observer, gateway=FakeGate
+    )
+
+    assert registered is True
+    assert calls == [("session-key", "req1", observer)]
+
+
+def test_observe_exec_approval_settle_degrades_without_hermes() -> None:
+    assert (
+        observe_exec_approval_settle(
+            "session-key", "req1", lambda reason: None, gateway=object
+        )
+        is False
+    )
+    assert callable(gateway_approval)
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,7 @@ import json
 import secrets
 import threading
 import types
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Optional
 
 from .payload import TOOL_ARG_UI_MAX_BYTES, bound_tool_arguments
@@ -364,6 +364,130 @@ class UISessions:
         if pending is None:
             return failure_json
         return await self.await_wait(pending)
+
+
+def approval_prompt_payload(text: str, actions: Any) -> dict:
+    """One exec-approval request as an interactive `prompt_user` card."""
+    lines = str(text or "").splitlines()
+    header = lines[0].strip() if lines and lines[0].strip() else "Approval required"
+    body = "\n".join(lines[1:]).lstrip("\n") if len(lines) > 1 else ""
+    children: list[dict] = []
+    if body:
+        children.append({"_type": "Markdown", "value": body})
+    buttons: list[dict] = []
+    for action in actions or ():
+        if not isinstance(action, (list, tuple)) or len(action) < 2:
+            continue
+        label, choice = action[0], action[1]
+        style = action[2] if len(action) > 2 else ""
+        if not isinstance(choice, str) or not choice:
+            continue
+        if not isinstance(label, str) or not label:
+            label = choice
+        button: dict[str, Any] = {
+            "_type": "Button",
+            "label": label,
+            "_action": {"type": "answer", "value": choice},
+        }
+        if style in ("primary", "secondary", "outline", "ghost", "danger"):
+            button["buttonStyle"] = style
+        elif style == "":
+            button["buttonStyle"] = "secondary"
+        buttons.append(button)
+    if buttons:
+        children.append({"_type": "Col", "gap": 2, "children": buttons})
+    return {"question": header, "components": children}
+
+
+def approval_choice(payload: Any, choices: Collection[str]) -> Optional[str]:
+    """One offered approval choice from a client `prompt_user` answer, or None."""
+    if not isinstance(payload, Mapping) or payload.get("ok") is False:
+        return None
+    value = payload.get("value")
+    if not isinstance(value, str) or value not in choices:
+        return None
+    return value
+
+
+# -- native exec-approval bridge -------------------------------------------
+
+
+def gateway_approval() -> Any:
+    """The Hermes approval gate module; import stays inside the call, guarded."""
+    from approval import gate
+
+    return gate
+
+
+def resolve_exec_approval(
+    session_key: str,
+    choice: str,
+    request_id: str,
+    *,
+    actor_id: Optional[str] = None,
+    gateway: Any = None,
+) -> int:
+    try:
+        gate = (gateway or gateway_approval)()
+        card_resolver = getattr(gate, "resolve_gateway_approval_card", None)
+        if callable(card_resolver):
+            return int(
+                card_resolver(session_key, choice, request_id, actor_id=actor_id)
+            )
+        legacy = getattr(gate, "resolve_gateway_approval", None)
+        if not callable(legacy):
+            return 0
+        try:
+            return int(legacy(session_key, choice, request_id=request_id))
+        except TypeError:
+            return int(legacy(session_key, choice))
+    except Exception:
+        return 0
+
+
+def observe_exec_approval_settle(
+    session_key: str,
+    request_id: str,
+    callback: Any,
+    *,
+    gateway: Any = None,
+) -> bool:
+    try:
+        gate = (gateway or gateway_approval)()
+        observe = getattr(gate, "observe_gateway_settle", None)
+        if not callable(observe):
+            return False
+        return bool(observe(session_key, request_id, callback))
+    except Exception:
+        return False
+
+
+async def run_exec_approval(
+    ui: UISessions,
+    pending: Any,
+    session_key: str,
+    request_id: str,
+    choices: Collection[str],
+    *,
+    actor_id: Optional[str] = None,
+    gateway: Any = None,
+) -> None:
+    """Resolve the approval behind one card answer; unoffered answers resolve nothing."""
+    raw = await ui.await_wait(pending)
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return
+    choice = approval_choice(payload, choices)
+    if choice is None:
+        return
+    resolve_exec_approval(
+        session_key,
+        choice,
+        request_id,
+        actor_id=actor_id,
+        gateway=gateway,
+    )
 
 
 # -- native clarify bridge --------------------------------------------------

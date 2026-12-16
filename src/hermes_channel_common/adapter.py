@@ -22,7 +22,16 @@ from .metadata import (
     utc_timestamp,
 )
 from .tool_stream import FrameDebug, ToolStream, agent_history, progress_lines
-from .ui_sessions import UISessions, clarify_prompt_payload, gateway_clarify, run_clarify
+from .ui_sessions import (
+    UISessions,
+    approval_prompt_payload,
+    clarify_prompt_payload,
+    gateway_clarify,
+    observe_exec_approval_settle,
+    run_clarify,
+    run_exec_approval,
+    spawn_write,
+)
 
 RESPONSE_TAIL_MAX_CHARS = 4096
 SEGMENT_SEPARATOR = "\n\n"
@@ -241,6 +250,7 @@ class ChannelCore:
         clarify_skip: str,
         clarify_cancel: str,
         clarify_gateway: Optional[Callable[[], Any]] = None,
+        approval_gateway: Optional[Callable[[], Any]] = None,
         debug: Optional[FrameDebug] = None,
         binder: Optional[Callable[[Any, str], Any]] = None,
         router_buffer_lines: bool = True,
@@ -259,6 +269,7 @@ class ChannelCore:
         self.clarify_skip = clarify_skip
         self.clarify_cancel = clarify_cancel
         self.clarify_gateway = clarify_gateway or gateway_clarify
+        self.approval_gateway = approval_gateway
         self.router = ResponseRouter(debug=debug, buffer_lines=router_buffer_lines)
         self.tools = ToolStream(tool_prefix, debug=debug, binder=binder)
         self.ui = UISessions(self.tools)
@@ -444,6 +455,7 @@ class ChannelAdapterMixin:
         self._server: Optional[Any] = None
         self._clarify_tasks: dict[str, asyncio.Task] = {}
         self._clarify_sessions: dict[str, Any] = {}
+        self._approval_tasks: dict[str, asyncio.Task] = {}
 
     def _session(self, chat_id: str) -> Any:
         if self._server is None:
@@ -526,6 +538,102 @@ class ChannelAdapterMixin:
                 or chat_id
             )
         return {"name": name, "type": "dm"}
+
+    # -- exec approval -----------------------------------------------------
+
+    async def _send_exec_approval_prompt(self, prompt: Any) -> Any:
+        """Render Hermes' exec-approval request as an interactive `prompt_user` card."""
+        chat_id = getattr(prompt, "chat_id", "")
+        session_key = getattr(prompt, "session_key", "")
+        request_id = getattr(prompt, "request_id", None)
+        actions = getattr(prompt, "actions", None)
+        if not isinstance(session_key, str) or not session_key:
+            return self.send_result(success=False, error="missing approval session key")
+        if not isinstance(request_id, str) or not request_id:
+            return self.send_result(success=False, error="missing approval request id")
+        session = self._session(chat_id) if isinstance(chat_id, str) else None
+        if session is None:
+            return self._no_active_stream()
+        choices = {
+            action[1]
+            for action in (actions or ())
+            if isinstance(action, (list, tuple))
+            and len(action) >= 2
+            and isinstance(action[1], str)
+            and action[1]
+        }
+        if not choices:
+            return self.send_result(success=False, error="no approval actions")
+        payload = approval_prompt_payload(getattr(prompt, "text", ""), actions)
+        ui_pending, failure_json = await self.core.ui.begin_wait(
+            "prompt_user",
+            payload,
+            {"session_id": session.chat_id, "tool_call_id": request_id},
+        )
+        if ui_pending is None:
+            return self.send_result(success=False, error=failure_json)
+        source = self.core.session_source(self, session)
+        actor_id = read_field(source, "user_id")
+        if not isinstance(actor_id, str) or not actor_id:
+            actor_id = getattr(session, "node_id", None) or getattr(
+                session, "client_key", None
+            )
+        if not isinstance(actor_id, str) or not actor_id:
+            actor_id = None
+        task = asyncio.create_task(
+            run_exec_approval(
+                self.core.ui,
+                ui_pending,
+                session_key,
+                request_id,
+                choices,
+                actor_id=actor_id,
+                gateway=self.core.approval_gateway,
+            )
+        )
+        self._approval_tasks[request_id] = task
+
+        def _done(_task: asyncio.Task) -> None:
+            self._approval_tasks.pop(request_id, None)
+
+        task.add_done_callback(_done)
+        self._observe_exec_approval_settle(session, session_key, request_id)
+        return self.send_result(success=True, message_id=request_id)
+
+    def _observe_exec_approval_settle(
+        self, session: Any, session_key: str, request_id: str
+    ) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        def retire() -> None:
+            pending = self.core.ui.cancel_call(session, request_id)
+            if pending is None or session.terminal:
+                return
+            spawn_write(
+                self.core.ui.emit(
+                    session,
+                    "emit_tool_result",
+                    pending.request_id,
+                    pending.tool_call_id,
+                    pending.mode,
+                )
+            )
+
+        def on_settle(_reason: str) -> None:
+            try:
+                loop.call_soon_threadsafe(retire)
+            except RuntimeError:
+                pass
+
+        observe_exec_approval_settle(
+            session_key,
+            request_id,
+            on_settle,
+            gateway=self.core.approval_gateway,
+        )
 
     # -- clarify -----------------------------------------------------------
 
