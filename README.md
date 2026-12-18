@@ -46,37 +46,35 @@ the helper through `asyncio.to_thread`. The module and bound constants
 
 ## Install
 
-The repository is a standalone Hermes plugin (`kind: standalone`): its
-`pyproject.toml` builds the `hermes_channel_common` package, and PM installs
-that package into the shared uv workspace when the plugin is enabled. Direct
-URL requirements (`git+https://…`) are refused by PM, so the library is never
-declared in a consumer's `pyproject.toml`.
+The repository is a plain PEP 621 Python package named `hermes-channel-common`
+(`hermes_channel_common`), built from `src/` by `pyproject.toml`. It is not a
+Hermes plugin: there is no plugin manifest or plugin entry point. It installs
+and builds in a plain Python environment with no Hermes installation.
 
-```bash
-hermes plugins install Dima-Migunov/hermes-channel-common --ref <40-char sha> --yes-deps --enable
-hermes gateway restart
+Channel plugins consume it as a floating Python dependency: a normal
+requirement in `project.dependencies` and a git source in
+`[tool.uv.sources]`:
+
+```toml
+[project]
+dependencies = [
+    "hermes-channel-common>=0.5",
+]
+
+[tool.uv.sources]
+hermes-channel-common = { git = "https://github.com/Dima-Migunov/hermes-channel-common.git" }
 ```
 
-A channel plugin requires it in `plugin.yaml`:
-
-```yaml
-requires_plugins:
-  - id: hermes-channel-common
-    version_range: ">=0.5,<0.6"
-```
-
-`requires_plugins` orders plugin loading so the library package exists before
-the channel adapter registers. The version range is advisory: a missing or
-out-of-range library logs a warning at load, and the channel adapter's
-registration then fails with a clear import error instead of loading half its
-code.
+The source has no `rev`, `tag`, or `branch`, so each workspace resolution locks
+the repository's default-branch HEAD. Do not declare a direct `git+https://...`
+URL in `project.dependencies`: Hermes PM strips direct-URL requirements from
+the install set, while `[tool.uv.sources]` is preserved.
 
 ## Layout
 
 ```
 app/
-  plugin.yaml            # kind: standalone; PM installs the package
-  __init__.py            # no-op register(ctx)
+  pyproject.toml         # PEP 621 package metadata (src/ layout)
   src/hermes_channel_common/
     results.py           # compact {"ok": ...} tool results
     state.py             # owner-only state permission repair
@@ -107,7 +105,8 @@ python3 -m compileall -q .
 ```
 
 A consumer's local test run adds this checkout's `src/` to its pytest
-`pythonpath`; the stand gets the package through the plugin install only.
+`pythonpath`; on a host the package comes from the consumer's floating git
+dependency.
 
 ## Payload limits
 
