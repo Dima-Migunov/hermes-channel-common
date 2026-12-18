@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .payload import SECRET_MARKER, redact_secret_values
+from .reasoning_modes import enrich_reasoning_modes
 
 METADATA_SCHEMA = 1
 METADATA_STRING_MAX = 256
@@ -469,41 +470,43 @@ def build_model_catalog_provider(
         return None
 
     async def read_catalog(client_key: str, session_id: str) -> Any:
-        def read() -> tuple[Any, Any]:
+        def read() -> Optional[dict]:
             source = source_for(client_key, make_chat_id(client_key, session_id))
-            return (
-                settings_accessor(source),
-                providers_accessor(
-                    source,
-                    max_models=max_models,
-                    include_moa=include_moa,
-                ),
+            settings = settings_accessor(source)
+            providers = providers_accessor(
+                source,
+                max_models=max_models,
+                include_moa=include_moa,
+            )
+            if settings is None or providers is None:
+                return None
+            if not isinstance(providers, (list, tuple)):
+                return None
+            identity = model_identity(settings)
+            current_provider = identity.get("provider", "")
+            catalog = {
+                "providers": [
+                    model_picker_row(entry, current_provider)
+                    for entry in providers
+                ],
+                "current_model": identity.get("model", ""),
+                "current_provider": current_provider,
+            }
+            current_mode = metadata_string(
+                read_metadata_field(settings, "mode")
+            )
+            if current_mode:
+                catalog["current_mode"] = current_mode
+            return enrich_reasoning_modes(
+                adapter, source, settings, catalog
             )
 
         try:
-            settings, providers = await asyncio.to_thread(read)
+            return await asyncio.to_thread(read)
         except Exception as exc:
             if on_error is not None:
                 on_error(exc)
             return None
-        if settings is None or providers is None:
-            return None
-        if not isinstance(providers, (list, tuple)):
-            return None
-        identity = model_identity(settings)
-        current_provider = identity.get("provider", "")
-        catalog = {
-            "providers": [
-                model_picker_row(entry, current_provider)
-                for entry in providers
-            ],
-            "current_model": identity.get("model", ""),
-            "current_provider": current_provider,
-        }
-        current_mode = metadata_string(read_metadata_field(settings, "mode"))
-        if current_mode:
-            catalog["current_mode"] = current_mode
-        return catalog
 
     return read_catalog
 

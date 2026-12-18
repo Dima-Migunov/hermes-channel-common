@@ -6,8 +6,23 @@ what differs: platform name, label, hint, tool namespace, stream-source
 resolver, transport, sidecar, and manifest.
 
 The library imports and tests in a plain Python environment with no Hermes
-installation. `gateway.*` and `hermes_cli.*` are imported only inside functions
-that guard them and fall back when the symbol is missing.
+installation. `gateway.*`, `hermes_cli.*`, and `agent.reasoning_effort` are
+imported only inside functions that guard them and fall back when a symbol is
+missing.
+
+## Reasoning modes
+
+The model catalog passes through mode data supplied by the public accessors:
+`modes` on picker rows and `mode` on session settings. When the accessors omit
+modes for the active model, or omit the current mode, the catalog derives
+them through guarded, read-only Hermes lookups: `offered_effort_levels` for the
+active route's levels and the gateway runner's
+`_resolve_session_reasoning_config` for the effective level. Derived levels are
+attached only to the active model's provider row and only when Hermes offers
+more than one level; a derived current mode is emitted only when it is among
+the offered levels. Accessor-provided `modes` and `mode` always take precedence.
+Every Hermes import is lazy, and missing or failing helpers leave the catalog
+exactly as the accessors built it.
 
 ## Install
 
@@ -27,7 +42,7 @@ A channel plugin requires it in `plugin.yaml`:
 ```yaml
 requires_plugins:
   - id: hermes-channel-common
-    version_range: ">=0.3,<0.4"
+    version_range: ">=0.4,<0.5"
 ```
 
 `requires_plugins` orders plugin loading so the library package exists before
@@ -51,6 +66,7 @@ app/
     tool_stream.py       # tool-call tracking and frame collection
     ui_sessions.py       # UI session/call registries, clarify bridge
     metadata.py          # response metadata, model and command catalogs
+    reasoning_modes.py   # guarded Hermes reasoning-mode fallback
     adapter.py           # mixin core, registration, delivery
   tests/
 ```
