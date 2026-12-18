@@ -4,10 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hermes-channel-common"
-version = "0.4.0"
+version = "0.5.0"
 description = "Shared Hermes-facing core for Hermes Agent channel plugins"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "Pillow>=12.0",
+]
 
 [project.optional-dependencies]
 test = [

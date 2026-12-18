@@ -55,6 +55,16 @@ from .payload import (
     json_size,
     redact_secret_values,
 )
+from .preview import (
+    PREVIEW_MAX_BASE64_CHARS,
+    PREVIEW_MAX_EDGE,
+    PREVIEW_MAX_JPEG_BYTES,
+    PREVIEW_SOURCE_MAX_BYTES,
+    PREVIEW_SOURCE_MAX_EDGE,
+    PREVIEW_SOURCE_MAX_PIXELS,
+    SUPPORTED_PREVIEW_MIMES,
+    image_preview_base64,
+)
 from .results import error, failure, ok
 from .state import PrivateStateError, ensure_private_path
 from .tool_stream import (
@@ -87,10 +97,17 @@ __all__ = [
     "METADATA_SCHEMA",
     "OMITTED_MARKER",
     "OWNED_TOOL_NAMES",
+    "PREVIEW_MAX_BASE64_CHARS",
+    "PREVIEW_MAX_EDGE",
+    "PREVIEW_MAX_JPEG_BYTES",
+    "PREVIEW_SOURCE_MAX_BYTES",
+    "PREVIEW_SOURCE_MAX_EDGE",
+    "PREVIEW_SOURCE_MAX_PIXELS",
     "PrivateStateError",
     "RegistrationError",
     "ResponseRouter",
     "SECRET_MARKER",
+    "SUPPORTED_PREVIEW_MIMES",
     "TOOL_ARG_DEPTH_MAX",
     "TOOL_ARG_ITEMS_MAX",
     "TOOL_ARG_KEYS_MAX",
@@ -122,6 +139,7 @@ __all__ = [
     "fallback_command_catalog",
     "file_selector",
     "file_selector_matches",
+    "image_preview_base64",
     "json_size",
     "line_matches_record",
     "live_agent",

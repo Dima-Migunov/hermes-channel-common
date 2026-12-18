@@ -24,6 +24,26 @@ the offered levels. Accessor-provided `modes` and `mode` always take precedence.
 Every Hermes import is lazy, and missing or failing helpers leave the catalog
 exactly as the accessors built it.
 
+## Image previews
+
+`hermes_channel_common.preview.image_preview_base64(path, mime)` turns a
+served raster image (`image/png`, `image/jpeg`, `image/gif`, or `image/webp`)
+into a bounded standard-base64 JPEG thumbnail for `file_ref` offers. To
+generate a preview, the source must be a readable regular file of at most
+16 MiB, with each edge at most 8192 px and at most 16,000,000 total pixels.
+The helper applies EXIF orientation, flattens transparency onto white, uses
+the first frame of animated images, resizes without upscaling to a longest
+edge of at most 640 px, and adaptively encodes down to at most 24 KiB raw JPEG
+/ 32768 base64 characters.
+
+Preview generation fails open: unsupported MIME types, out-of-limit files,
+corrupt images, unavailable Pillow, and encoding failures all return `None`
+without raising or modifying the source file. Callers in async code should run
+the helper through `asyncio.to_thread`. The module and bound constants
+(`PREVIEW_SOURCE_MAX_BYTES`, `PREVIEW_SOURCE_MAX_EDGE`,
+`PREVIEW_SOURCE_MAX_PIXELS`, `PREVIEW_MAX_EDGE`, `PREVIEW_MAX_JPEG_BYTES`,
+`PREVIEW_MAX_BASE64_CHARS`) are also re-exported from the package root.
+
 ## Install
 
 The repository is a standalone Hermes plugin (`kind: standalone`): its
@@ -42,7 +62,7 @@ A channel plugin requires it in `plugin.yaml`:
 ```yaml
 requires_plugins:
   - id: hermes-channel-common
-    version_range: ">=0.4,<0.5"
+    version_range: ">=0.5,<0.6"
 ```
 
 `requires_plugins` orders plugin loading so the library package exists before
@@ -61,6 +81,7 @@ app/
     results.py           # compact {"ok": ...} tool results
     state.py             # owner-only state permission repair
     hashing.py           # streamed SHA-256
+    preview.py           # bounded raster image previews for file offers
     names.py             # platform/tool namespacing helpers
     payload.py           # bounding, clipping, redaction, size
     tool_stream.py       # tool-call tracking and frame collection

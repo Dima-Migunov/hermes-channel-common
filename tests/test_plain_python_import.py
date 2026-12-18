@@ -14,6 +14,7 @@ PUBLIC_MODULES = (
     "hermes_channel_common.metadata",
     "hermes_channel_common.names",
     "hermes_channel_common.payload",
+    "hermes_channel_common.preview",
     "hermes_channel_common.results",
     "hermes_channel_common.state",
     "hermes_channel_common.tool_stream",
