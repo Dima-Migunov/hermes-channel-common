@@ -11,6 +11,7 @@ PUBLIC_MODULES = (
     "hermes_channel_common",
     "hermes_channel_common.adapter",
     "hermes_channel_common.hashing",
+    "hermes_channel_common.managed_files",
     "hermes_channel_common.metadata",
     "hermes_channel_common.names",
     "hermes_channel_common.payload",

@@ -44,6 +44,100 @@ the helper through `asyncio.to_thread`. The module and bound constants
 `PREVIEW_SOURCE_MAX_PIXELS`, `PREVIEW_MAX_EDGE`, `PREVIEW_MAX_JPEG_BYTES`,
 `PREVIEW_MAX_BASE64_CHARS`) are also re-exported from the package root.
 
+## Managed files
+
+`hermes_channel_common.managed_files` is the shared, Hermes-free policy and
+filesystem service behind the channel plugins' managed-files feature. Channel
+plugins build one service at startup and call it from worker threads:
+
+```python
+from hermes_channel_common import ManagedFiles, ManagedFilesError
+
+files = ManagedFiles.from_environment(served_root=optional_served_dir)
+```
+
+`ManagedFiles.from_environment(served_root=None, *, env=None)` reads the
+process environment unless an explicit mapping is passed and resolves the
+allowed roots:
+
+- Without a lock, the roots are the resolved home directory labelled `Home`
+  and, when `served_root` is an existing readable directory distinct from
+  home, that directory labelled `Served files`. Listings default to `Home`
+  and `can_change_path` is `true`; a missing, unset, or unreadable served root
+  is omitted.
+- `HERMES_DASHBOARD_FILES_ROOT` replaces the set with that single locked root
+  labelled `Files` (created when missing) and `can_change_path: false`.
+  Relative values and unknown-user `~name` paths fail `invalid_path`.
+- Otherwise a `HERMES_HOME` that resolves to `/opt/data` locks the policy to
+  that single `Files` root with `can_change_path: false`; if the directory is
+  absent on the host, the policy still locks to it and operations fail closed.
+- Without a lock and with no readable home directory, no policy is produced:
+  `from_environment` raises `ManagedFilesError`.
+
+Paths are confined to the allowed roots after symlink resolution. Blank or
+missing paths select the default path; NUL bytes, `..` segments, relative
+paths, and paths over 4096 UTF-8 bytes fail `invalid_path`; canonical targets
+outside every allowed root fail `path_forbidden`. Sensitive credential paths
+are hidden from listings and refused with `path_forbidden` for reads, uploads,
+directory creation, and deletion, case-insensitively; recursive directory
+deletion refuses a tree with any sensitive descendant or escaping symlink
+before removing anything. The snapshot denylist
+covers `.env`, `.env.*`, `.envrc`, Hermes credential basenames (`auth.json`,
+`auth.lock`, `.anthropic_oauth.json`, `google_*.json`,
+`webhook_subscriptions.json`, `vault.*`, `credentials`), home credential
+files (`.netrc`, `_netrc`, `.pgpass`, `.npmrc`, `.pypirc`,
+`.git-credentials`), credential directory components (`.ssh`, `.aws`,
+`.gnupg`, `.kube`, `.docker`, `.azure`, `.config/gh`, `.config/gcloud`), and
+resolved home credential stores.
+
+Limits: files are capped at `MAX_MANAGED_FILE_BYTES` (100 MiB), listings at
+`MAX_LISTING_ENTRIES` (1000) entries and `MAX_LISTING_BYTES` (256 KiB compact
+UTF-8 JSON), and caller paths at `MAX_PATH_BYTES` (4096).
+
+Operations return plain wire-shaped dicts:
+
+- `list_directory(path=None)` returns canonical `path`, nullable `parent`
+  (null at a root or outside every allowed root), `can_change_path`, ordered
+  `roots` as `{"label", "path"}` pairs, and `entries` sorted directories-first
+  then case-insensitively by name. Each entry has `name`, `path`,
+  `is_directory`, optional `broken_link: true` (with null size, mtime, and
+  MIME type for a dangling symlink whose target stays inside an allowed root),
+  `size`, `mtime`, and `mime_type`. Symlink entries whose canonical target
+  leaves every allowed root are hidden. `truncated: true` is present only when
+  entries were omitted.
+- `open_read(path)` returns a dict with `path`, `name` (basename), `size`,
+  `mime_type` (default `application/octet-stream`), and an open binary
+  `handle`; it also supports attribute access and context-manager closing.
+  Missing paths fail `not_found`, non-regular paths `not_a_file`, files over
+  100 MiB `file_too_large`. The handle is opened once and validated with
+  `fstat`, so callers stream bounded chunks without loading the file.
+- `begin_upload(path, size)` validates path and declared size before creating
+  a sibling temporary file (a short random `.hermes-upload-*` name) and
+  returns a session with `write(chunk)`, `commit()`, and `abort()`. Parents are
+  created as needed. `commit()` fsyncs and atomically replaces the destination,
+  returning listing-compatible entry metadata (`name`, `path`, `is_directory`,
+  `size`, `mtime`, `mime_type`); `abort()` or any failure removes the temporary
+  file and leaves an existing destination unchanged. Existing directories
+  conflict; sizes above 100 MiB fail `file_too_large` before any temporary file
+  is created.
+- `create_directory(path)` creates missing parents, succeeds on an existing
+  directory, returns listing-compatible entry metadata, and fails `conflict`
+  on a non-directory target.
+- `delete_path(path, recursive=False)` removes regular files and symlinks.
+  Directories require `recursive=True`; without it deletion fails
+  `directory_not_empty`. Recursive deletion pre-scans the tree without
+  following symlinks and fails `path_forbidden` without removing anything when
+  the target or any descendant is sensitive or a symlink escapes every allowed
+  root; otherwise it removes the tree. The filesystem root, every allowed
+  policy root, and sensitive paths fail `path_forbidden`; missing paths fail
+  `not_found`.
+
+`ManagedFilesError` carries exactly one stable `code`: `invalid_path`,
+`path_forbidden`, `not_found`, `not_a_file`, `not_a_directory`, `conflict`,
+`directory_not_empty`, `file_too_large`, or `io_error`. Unexpected filesystem
+errors map to `io_error`; messages are local diagnostics only and transports
+should send only the code.
+
 ## Install
 
 The repository is a plain PEP 621 Python package named `hermes-channel-common`
@@ -80,6 +174,7 @@ app/
     state.py             # owner-only state permission repair
     hashing.py           # streamed SHA-256
     preview.py           # bounded raster image previews for file offers
+    managed_files.py     # managed-files root policy, listings, reads, uploads, deletes
     names.py             # platform/tool namespacing helpers
     payload.py           # bounding, clipping, redaction, size
     tool_stream.py       # tool-call tracking and frame collection

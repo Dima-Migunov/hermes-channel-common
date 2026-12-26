@@ -18,6 +18,17 @@ from .adapter import (
     validate_registration,
 )
 from .hashing import sha256_file
+from .managed_files import (
+    MAX_LISTING_BYTES,
+    MAX_LISTING_ENTRIES,
+    MAX_MANAGED_FILE_BYTES,
+    MAX_PATH_BYTES,
+    ManagedFiles,
+    ManagedFilesError,
+    ManagedFilesPolicy,
+    ManagedFilesRoot,
+    ManagedUpload,
+)
 from .metadata import (
     COMMAND_ARGUMENT_MODES,
     METADATA_SCHEMA,
@@ -87,7 +98,7 @@ from .ui_sessions import (
     run_clarify,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.7.0"
 
 __all__ = [
     "__version__",
@@ -95,6 +106,15 @@ __all__ = [
     "ChannelAdapterMixin",
     "ChannelCore",
     "METADATA_SCHEMA",
+    "MAX_LISTING_BYTES",
+    "MAX_LISTING_ENTRIES",
+    "MAX_MANAGED_FILE_BYTES",
+    "MAX_PATH_BYTES",
+    "ManagedFiles",
+    "ManagedFilesError",
+    "ManagedFilesPolicy",
+    "ManagedFilesRoot",
+    "ManagedUpload",
     "OMITTED_MARKER",
     "OWNED_TOOL_NAMES",
     "PREVIEW_MAX_BASE64_CHARS",
